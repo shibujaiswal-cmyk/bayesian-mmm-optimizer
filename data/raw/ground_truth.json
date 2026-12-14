@@ -1,0 +1,43 @@
+{
+  "n_weeks": 156,
+  "seed": 42,
+  "intercept": 45000.0,
+  "trend_per_week": 65.0,
+  "promo_lift": 12000.0,
+  "holiday_lift": 22000.0,
+  "noise_std": 3500.0,
+  "channels": {
+    "spend_meta": {
+      "alpha": 0.45,
+      "lam": 2.5,
+      "beta": 55000.0,
+      "total_spend": 2298467.06,
+      "total_contribution": 5336503.28,
+      "true_roas": 2.3218
+    },
+    "spend_google": {
+      "alpha": 0.2,
+      "lam": 3.0,
+      "beta": 52000.0,
+      "total_spend": 1876961.23,
+      "total_contribution": 5517632.18,
+      "true_roas": 2.9397
+    },
+    "spend_youtube": {
+      "alpha": 0.65,
+      "lam": 1.8,
+      "beta": 38000.0,
+      "total_spend": 1078126.68,
+      "total_contribution": 2668491.63,
+      "true_roas": 2.4751
+    },
+    "spend_email": {
+      "alpha": 0.15,
+      "lam": 3.5,
+      "beta": 15000.0,
+      "total_spend": 386203.26,
+      "total_contribution": 1709449.73,
+      "true_roas": 4.4263
+    }
+  }
+}
