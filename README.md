@@ -1,4 +1,5 @@
-| Quality Gate | Target | Demo Result |
+
+**Live Demo:** [Bayesian MMM & Budget Optimizer](https://bayesian-mmm-optimizer-pavlzt9tzg32tapddrysaq.streamlit.app)| Quality Gate | Target | Demo Result |
 | :--- | :--- | :--- |
 | Divergent Transitions | `0` | `0` |
 | Max R-hat | `< 1.01` | `1.0095` |
