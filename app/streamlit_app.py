@@ -17,7 +17,10 @@ import httpx
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
-
+try:
+    from app.report_pdf import build_audit_pdf
+except ImportError:
+    from report_pdf import build_audit_pdf
 from mmm_engine.config import DEMO_CSV_PATH
 from mmm_engine.fast_fit import fit_custom_csv
 from mmm_engine.optimizer import (
@@ -71,12 +74,15 @@ def get_channel_color(channel: str, index: int) -> str:
 
 
 def format_compact_currency(value: float) -> str:
+    sign = "-" if value < 0 else ""
     abs_val = abs(value)
-    if abs_val >= 1_000_000:
-        return f"${value / 1_000_000:.2f}M"
+    if abs_val >= 10_000_000:
+        return f"{sign}₹{abs_val / 10_000_000:.2f}Cr"
+    if abs_val >= 100_000:
+        return f"{sign}₹{abs_val / 100_000:.1f}L"
     if abs_val >= 1_000:
-        return f"${value / 1_000:.1f}K"
-    return f"${value:,.0f}"
+        return f"{sign}₹{abs_val / 1_000:.1f}K"
+    return f"{sign}₹{abs_val:,.0f}"
 
 
 def guess_column_roles(df: pd.DataFrame) -> dict[str, Any]:
@@ -247,10 +253,10 @@ def render_executive_tab(summary: dict[str, Any]) -> None:
     media_share_pct = (media_rev / total_rev * 100.0) if total_rev > 0 else 0.0
 
     k1, k2, k3, k4 = st.columns(4)
-    k1.metric("Total Revenue (Train)", f"${total_rev:,.0f}")
+    k1.metric("Total Revenue (Train)", f"₹{total_rev:,.0f}")
     k2.metric(
         "Paid Media Revenue",
-        f"${media_rev:,.0f}",
+        f"₹{media_rev:,.0f}",
         f"{media_share_pct:.1f}% of total",
     )
     k3.metric("Blended Media ROAS", f"{blended_roas:.2f}x")
@@ -293,7 +299,7 @@ def render_executive_tab(summary: dict[str, Any]) -> None:
         fig_waterfall.update_layout(
             height=420,
             margin={"t": 30, "b": 20, "l": 10, "r": 10},
-            yaxis_title="Attributed Revenue ($)",
+            yaxis_title="Attributed Revenue (₹)",
             showlegend=False,
         )
         st.plotly_chart(fig_waterfall, width="stretch")
@@ -362,9 +368,9 @@ def render_executive_tab(summary: dict[str, Any]) -> None:
         rows.append(
             {
                 "Channel": format_channel(ch),
-                "Total Spend": f"${stats['total_spend']:,.0f}",
-                "Avg Weekly Spend": f"${stats['avg_weekly_spend']:,.0f}",
-                "Attributed Revenue": f"${stats['contribution_mean']:,.0f}",
+                "Total Spend": f"₹{stats['total_spend']:,.0f}",
+                "Avg Weekly Spend": f"₹{stats['avg_weekly_spend']:,.0f}",
+                "Attributed Revenue": f"₹{stats['contribution_mean']:,.0f}",
                 "ROAS (Mean)": f"{stats['roas_mean']:.2f}x",
                 "ROAS (95% CI)": f"[{lo:.2f}x, {hi:.2f}x]",
                 "Adstock Decay (α)": f"{stats['adstock_alpha_mean']:.2f}",
@@ -412,16 +418,16 @@ def render_curves_tab(summary: dict[str, Any]) -> None:
                 showlegend=False,
                 hovertemplate=(
                     f"<b>{label} Current Avg</b><br>"
-                    "Weekly Spend: $%{x:,.0f}<br>"
-                    "Weekly Revenue: $%{y:,.0f}<extra></extra>"
+                    "Weekly Spend: ₹%{x:,.0f}<br>"
+                    "Weekly Revenue: ₹%{y:,.0f}<extra></extra>"
                 ),
             )
         )
 
     fig_sat.update_layout(
         height=440,
-        xaxis_title="Weekly Channel Spend ($)",
-        yaxis_title="Expected Weekly Attributed Revenue ($)",
+        xaxis_title="Weekly Channel Spend (₹)",
+        yaxis_title="Expected Weekly Attributed Revenue (₹)",
         hovermode="closest",
         margin={"t": 20, "b": 20, "l": 10, "r": 10},
     )
@@ -498,19 +504,19 @@ def render_optimizer_tab(
         default_budget = min(max_budget, max(min_budget, raw_default))
 
         total_budget = c2.slider(
-            "Total Media Budget ($)",
+            "Total Media Budget (₹)",
             min_value=min_budget,
             max_value=max_budget,
             value=default_budget,
             step=step_size,
-            format="$%d",
+            format="₹%d",
             key=f"budget_{dataset_key}",
         )
 
         custom_bounds: dict[str, dict[str, float]] = {}
         if use_guardrails:
             with st.expander(
-                "Channel Spend Guardrails ($ for entire horizon)", expanded=True
+                "Channel Spend Guardrails (₹ for entire horizon)", expanded=True
             ):
                 for ch, stats in channels.items():
                     base_ch = stats["avg_weekly_spend"] * num_weeks
@@ -524,7 +530,7 @@ def render_optimizer_tab(
 
                     g1, g2 = st.columns(2)
                     lo = g1.number_input(
-                        f"{format_channel(ch)} Min ($)",
+                        f"{format_channel(ch)} Min (₹)",
                         min_value=0.0,
                         max_value=float(max_budget),
                         value=lo_default,
@@ -532,7 +538,7 @@ def render_optimizer_tab(
                         key=f"min_{dataset_key}_{ch}",
                     )
                     hi = g2.number_input(
-                        f"{format_channel(ch)} Max ($)",
+                        f"{format_channel(ch)} Max (₹)",
                         min_value=0.0,
                         max_value=float(max_budget),
                         value=hi_default,
@@ -561,13 +567,13 @@ def render_optimizer_tab(
     # KPI Row
     ci_lo, ci_hi = result["projected_lift_ci95"]
     m1, m2, m3, m4 = st.columns(4)
-    m1.metric("Current Mix Revenue", f"${result['current_projected_revenue']:,.0f}")
+    m1.metric("Current Mix Revenue", f"₹{result['current_projected_revenue']:,.0f}")
     m2.metric(
         "Optimal Mix Revenue",
-        f"${result['optimal_projected_revenue']:,.0f}",
-        f"+${result['projected_revenue_lift']:,.0f} ({result['projected_lift_pct']:+.2f}%)",
+        f"₹{result['optimal_projected_revenue']:,.0f}",
+        f"+₹{result['projected_revenue_lift']:,.0f} ({result['projected_lift_pct']:+.2f}%)",
     )
-    m3.metric("Lift 95% Interval", f"[${ci_lo:,.0f}, ${ci_hi:,.0f}]")
+    m3.metric("Lift 95% Interval", f"[₹{ci_lo:,.0f}, ₹{ci_hi:,.0f}]")
     m4.metric(
         "Prob. Positive Lift",
         f"{result['prob_positive_lift']:.1%}",
@@ -596,7 +602,7 @@ def render_optimizer_tab(
     fig_alloc.update_layout(
         barmode="group",
         height=390,
-        yaxis_title=f"Spend Over {num_weeks} Weeks ($)",
+        yaxis_title=f"Spend Over {num_weeks} Weeks (₹)",
         margin={"t": 25, "b": 20, "l": 10, "r": 10},
     )
     st.plotly_chart(fig_alloc, width="stretch")
@@ -604,9 +610,9 @@ def render_optimizer_tab(
     table_rows = [
         {
             "Channel": format_channel(a["channel"]),
-            "Current Spend": f"${a['current_spend']:,.0f}",
-            "Recommended Spend": f"${a['recommended_spend']:,.0f}",
-            "Shift ($)": f"${a['delta_spend']:+,.0f}",
+            "Current Spend": f"₹{a['current_spend']:,.0f}",
+            "Recommended Spend": f"₹{a['recommended_spend']:,.0f}",
+            "Shift (₹)": f"₹{a['delta_spend']:+,.0f}",
             "Shift (%)": f"{a['delta_pct']:+.1f}%",
             "Current ROAS": f"{a['current_roas']:.2f}x",
             "Optimal mROAS": f"{a['recommended_marginal_roas']:.2f}x",
@@ -614,6 +620,89 @@ def render_optimizer_tab(
         for a in allocs
     ]
     st.dataframe(pd.DataFrame(table_rows), hide_index=True, width="stretch")
+
+    st.divider()
+    with st.expander("Export Client-Ready PDF Report (2 Pages)", expanded=False):
+        r1, r2, r3 = st.columns([2, 2, 1])
+        brand_name = r1.text_input(
+            "Brand / Store Name",
+            value="Sample Store",
+            key=f"pdf_brand_{dataset_key}",
+        )
+        date_period = r2.text_input(
+            "Date Period Covered",
+            value="",
+            placeholder="e.g., Sep 2026 - Nov 2026",
+            key=f"pdf_period_{dataset_key}",
+        )
+        pdf_currency = r3.selectbox(
+            "PDF Currency",
+            options=["$", "Rs."],
+            index=1,
+            key=f"pdf_curr_{dataset_key}",
+        )
+        prepared_by = st.text_input(
+            "Prepared By (Footer)",
+            value="Shibu Jaiswal",
+            key=f"pdf_author_{dataset_key}",
+        )
+        analyst_note = st.text_area(
+            "Optional Plain-English Note (Page 1)",
+            value="",
+            placeholder="e.g., Cut broad retargeting first and reinvest into top-performing acquisition ads.",
+            max_chars=420,
+            height=75,
+            key=f"pdf_note_{dataset_key}",
+        )
+
+        # Fingerprint current settings so stale PDFs are never downloaded
+        sig = (
+            dataset_key,
+            round(float(total_budget), 2),
+            int(num_weeks),
+            brand_name,
+            date_period,
+            pdf_currency,
+            prepared_by,
+            analyst_note,
+            round(float(result["projected_revenue_lift"]), 2),
+            tuple((a["channel"], round(float(a["recommended_spend"]), 2)) for a in allocs),
+        )
+        state_key = f"pdf_cache_{dataset_key}"
+
+        if st.button("Generate 2-Page PDF Report", type="primary", key=f"pdf_gen_{dataset_key}"):
+            with st.spinner("Building PDF report..."):
+                pdf_bytes = build_audit_pdf(
+                    result=result,
+                    summary=summary,
+                    brand_name=brand_name,
+                    date_period=date_period,
+                    analyst_note=analyst_note,
+                    prepared_by=prepared_by,
+                    currency_symbol=pdf_currency,
+                    channel_formatter=format_channel,
+                )
+            safe_brand = "".join(
+                ch if ch.isalnum() else "_" for ch in (brand_name.strip() or "client_store")
+            ).strip("_").lower()
+            st.session_state[state_key] = (
+                sig,
+                pdf_bytes,
+                f"{safe_brand}_ad_budget_audit.pdf",
+            )
+
+        cached = st.session_state.get(state_key)
+        if cached and cached[0] == sig:
+            st.success("Report ready — click below to download.")
+            st.download_button(
+                label="Download 2-Page PDF",
+                data=cached[1],
+                file_name=cached[2],
+                mime="application/pdf",
+                key=f"pdf_dl_{dataset_key}",
+            )
+        elif cached:
+            st.info("Settings changed — click 'Generate 2-Page PDF Report' to refresh.")
 
 
 def render_upload_and_health_tab(summary: dict[str, Any]) -> None:
@@ -871,7 +960,7 @@ def render_upload_and_health_tab(summary: dict[str, Any]) -> None:
         title=f"{n_holdout}-Week Out-of-Sample Holdout Validation",
         height=380,
         xaxis_title="Week",
-        yaxis_title="Weekly Revenue ($)",
+        yaxis_title="Weekly Revenue (₹)",
         margin={"t": 45, "b": 20, "l": 10, "r": 10},
     )
     st.plotly_chart(fig_holdout, width="stretch")
