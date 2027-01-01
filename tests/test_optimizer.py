@@ -4,9 +4,12 @@ import numpy as np
 import pytest
 
 from mmm_engine.optimizer import (
+    DEMO_MODEL_PATH,
+    DEMO_SUMMARY_PATH,
     BudgetOptimizer,
     ChannelBounds,
     OptimizationRequest,
+    logistic_response,
 )
 
 
@@ -140,3 +143,94 @@ def test_solver_runs_under_two_seconds(sample_optimizer: BudgetOptimizer) -> Non
     res = sample_optimizer.optimize(req)
 
     assert res.solve_time_ms < 2000.0
+
+
+def test_lift_matches_posterior_draw_mean_and_in_ci95(
+    sample_optimizer: BudgetOptimizer,
+) -> None:
+    req = OptimizationRequest(total_budget=146_000.0, num_weeks=4)
+    res = sample_optimizer.optimize(req)
+
+    curr_w = np.array([a.current_spend / 4.0 for a in res.allocations], dtype=float)
+    opt_w = np.array([a.recommended_spend / 4.0 for a in res.allocations], dtype=float)
+    curr_draws = (
+        logistic_response(
+            curr_w[None, :],
+            sample_optimizer.max_weekly_spend[None, :],
+            sample_optimizer.posterior_lam_draws,
+            sample_optimizer.posterior_beta_dollars_draws,
+        ).sum(axis=1)
+        * 4.0
+    )
+    opt_draws = (
+        logistic_response(
+            opt_w[None, :],
+            sample_optimizer.max_weekly_spend[None, :],
+            sample_optimizer.posterior_lam_draws,
+            sample_optimizer.posterior_beta_dollars_draws,
+        ).sum(axis=1)
+        * 4.0
+    )
+    expected_mean_lift = float((opt_draws - curr_draws).mean())
+
+    assert res.evaluation_mode == "posterior_expected"
+    assert res.projected_revenue_lift == pytest.approx(expected_mean_lift, abs=0.05)
+    assert res.projected_lift_ci95[0] <= res.projected_revenue_lift <= res.projected_lift_ci95[1]
+
+
+def test_extrapolation_and_convergence_warnings(
+    sample_optimizer: BudgetOptimizer,
+) -> None:
+    sample_optimizer.diagnostics = {
+        "passed": False,
+        "max_rhat": 1.05,
+        "min_ess_bulk": 120.0,
+    }
+    # Budget above 4x sum(max_weekly_spend) guarantees extrapolation warning
+    huge_budget = float(sample_optimizer.max_weekly_spend.sum()) * 4.5
+    res = sample_optimizer.optimize(
+        OptimizationRequest(total_budget=huge_budget, num_weeks=4)
+    )
+
+    assert any("convergence" in w.lower() for w in res.warnings)
+    assert any("extrapolated" in w.lower() for w in res.warnings)
+
+
+def test_plugin_fallback_without_draws() -> None:
+    summary = {
+        "target_scale": 100_000.0,
+        "channels": {
+            "spend_meta": {
+                "avg_weekly_spend": 10_000.0,
+                "max_weekly_spend": 25_000.0,
+                "saturation_lam_mean": 2.4,
+                "saturation_beta_dollars_mean": 45_000.0,
+            },
+            "spend_google": {
+                "avg_weekly_spend": 10_000.0,
+                "max_weekly_spend": 25_000.0,
+                "saturation_lam_mean": 2.8,
+                "saturation_beta_dollars_mean": 40_000.0,
+            },
+        },
+    }
+    opt = BudgetOptimizer(summary=summary)
+    res = opt.optimize(OptimizationRequest(total_budget=80_000.0, num_weeks=4))
+
+    assert res.evaluation_mode == "plugin_mean"
+    assert res.projected_lift_ci95 == [res.projected_revenue_lift, res.projected_revenue_lift]
+    assert any("plug-in" in w.lower() for w in res.warnings)
+
+
+@pytest.mark.skipif(
+    not (DEMO_MODEL_PATH.exists() and DEMO_SUMMARY_PATH.exists()),
+    reason="Demo artifacts not present",
+)
+def test_demo_artifact_posterior_consistency() -> None:
+    opt = BudgetOptimizer.from_artifacts()
+    budget_4wk = round(float(opt.avg_weekly_spend.sum()) * 4.0, 2)
+    res = opt.optimize(OptimizationRequest(total_budget=budget_4wk, num_weeks=4))
+
+    assert res.evaluation_mode == "posterior_expected"
+    assert res.projected_lift_ci95[0] <= res.projected_revenue_lift <= res.projected_lift_ci95[1]
+    assert res.prob_positive_lift > 0.5

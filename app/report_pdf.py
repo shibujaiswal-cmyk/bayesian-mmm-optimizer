@@ -102,34 +102,55 @@ def _extract_holdout_note(summary: dict[str, Any] | None) -> str:
     if not summary:
         return ""
     parts: list[str] = []
-    fit_mode = summary.get("fit_mode")
-    if isinstance(fit_mode, str) and fit_mode.strip():
-        parts.append(f"Fit mode: {fit_mode.replace('_', ' ').title()}")
 
     holdout = summary.get("holdout")
+    n_weeks = None
     if isinstance(holdout, dict):
-        seen: set[str] = set()
-        candidates = (
-            ("n_weeks", "Holdout", " wks"),
-            ("test_weeks", "Holdout", " wks"),
-            ("r2", "Holdout R2", ""),
-            ("r_squared", "Holdout R2", ""),
-            ("mape", "Holdout MAPE", "%"),
-            ("mape_pct", "Holdout MAPE", "%"),
-        )
-        for key, label, suffix in candidates:
-            if label in seen:
-                continue
-            val = holdout.get(key)
-            if isinstance(val, (int, float)) and not isinstance(val, bool):
-                if key in ("mape", "mape_pct"):
-                    pct = val * 100.0 if key == "mape" and 0 < abs(val) < 1.0 else val
-                    parts.append(f"{label}: {pct:.1f}{suffix}")
-                elif key in ("r2", "r_squared"):
-                    parts.append(f"{label}: {val:.2f}")
-                else:
-                    parts.append(f"{label}: {int(val)}{suffix}")
-                seen.add(label)
+        dates = holdout.get("dates")
+        if isinstance(dates, list) and dates:
+            n_weeks = len(dates)
+        else:
+            for k in ("n_weeks", "test_weeks"):
+                v = holdout.get(k)
+                if isinstance(v, (int, float)) and not isinstance(v, bool):
+                    n_weeks = int(v)
+                    break
+
+    diag = summary.get("diagnostics")
+    diag = diag if isinstance(diag, dict) else {}
+
+    r2 = diag.get("holdout_r2")
+    if r2 is None and isinstance(holdout, dict):
+        r2 = holdout.get("r2", holdout.get("r_squared"))
+    mape = diag.get("holdout_mape")
+    if mape is None and isinstance(holdout, dict):
+        mape = holdout.get("mape", holdout.get("mape_pct"))
+    cov = diag.get("holdout_ci95_coverage")
+
+    if n_weeks is not None:
+        parts.append(f"Holdout: {n_weeks} wks")
+    elif isinstance(summary.get("fit_mode"), str) and summary["fit_mode"].strip():
+        parts.append(f"Fit mode: {summary['fit_mode'].replace('_', ' ').title()}")
+
+    if isinstance(r2, (int, float)) and not isinstance(r2, bool):
+        parts.append(f"R2: {r2:.2f}")
+    if isinstance(mape, (int, float)) and not isinstance(mape, bool):
+        pct = mape * 100.0 if 0 < abs(mape) < 1.0 else mape
+        parts.append(f"MAPE: {pct:.1f}%")
+    if isinstance(cov, (int, float)) and not isinstance(cov, bool):
+        cov_pct = cov * 100.0 if 0 <= cov <= 1.0 else cov
+        parts.append(f"95% Cov.: {cov_pct:.0f}%")
+
+    max_rhat = diag.get("max_rhat")
+    min_ess = diag.get("min_ess_bulk")
+    if isinstance(max_rhat, (int, float)) and not isinstance(max_rhat, bool):
+        tag = f"R-hat: {max_rhat:.2f}"
+        if isinstance(min_ess, (int, float)) and not isinstance(min_ess, bool):
+            tag += f" (ESS {int(round(min_ess))})"
+        if diag.get("passed") is False:
+            tag += " [low ESS/mixing]"
+        parts.append(tag)
+
     return "  |  ".join(parts)
 
 
@@ -184,19 +205,19 @@ def _build_actions(
     if prob_pos >= 0.80:
         conf_text = (
             f"High confidence ({prob_pos:.0%} chance of positive lift; "
-            f"95% range {_fmt_money(ci_lo, symbol)} to {_fmt_money(ci_hi, symbol)}). "
+            f"95% range {_fmt_money(ci_lo, symbol, signed=True)} to {_fmt_money(ci_hi, symbol, signed=True)}). "
             "Test the recommended split for 30 days, then re-audit with fresh data."
         )
     elif prob_pos >= 0.60:
         conf_text = (
             f"Moderate confidence ({prob_pos:.0%} chance of positive lift; "
-            f"95% range {_fmt_money(ci_lo, symbol)} to {_fmt_money(ci_hi, symbol)}). "
+            f"95% range {_fmt_money(ci_lo, symbol, signed=True)} to {_fmt_money(ci_hi, symbol, signed=True)}). "
             "Start by shifting half the recommended amount and review weekly revenue."
         )
     else:
         conf_text = (
             f"Cautious estimate ({prob_pos:.0%} chance of positive lift; "
-            f"95% range {_fmt_money(ci_lo, symbol)} to {_fmt_money(ci_hi, symbol)}). "
+            f"95% range {_fmt_money(ci_lo, symbol, signed=True)} to {_fmt_money(ci_hi, symbol, signed=True)}). "
             "Keep shifts small first and gather a few more weeks of clean data."
         )
     actions.append(("Confidence & pacing:", conf_text))
@@ -284,7 +305,7 @@ def _render_lift_ci_chart(
     ax.set_ylim(-0.6, 0.7)
 
     # Zero break-even line
-    ax.axvline(0.0, color="#64748B", linestyle="--", linewidth=1.1, zorder=1)
+    ax.axvline(0.0, ymin=0.0, ymax=0.82, color="#64748B", linestyle="--", linewidth=1.1, zorder=1)
     ax.text(
         0.0,
         0.52,
@@ -293,6 +314,8 @@ def _render_lift_ci_chart(
         va="bottom",
         fontsize=7.3,
         color="#475569",
+        bbox={"facecolor": "white", "edgecolor": "none", "pad": 1.6},
+        zorder=5,
     )
 
     if abs(ci_hi - ci_lo) > 1e-6:

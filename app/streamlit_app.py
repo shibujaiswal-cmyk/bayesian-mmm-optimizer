@@ -564,6 +564,22 @@ def render_optimizer_tab(
         st.error(f"Optimization failed: {exc}")
         return
 
+    # Evaluation mode caption & automatic quality/extrapolation warnings
+    if result.get("evaluation_mode") == "posterior_expected":
+        st.caption(
+            "Mode: Bayesian posterior-expected revenue (accounts for parameter uncertainty and correlation)."
+        )
+    elif result.get("evaluation_mode") == "plugin_mean":
+        st.caption(
+            "Mode: Plug-in parameter means (posterior draws not loaded)."
+        )
+    opt_warnings = result.get("warnings") or []
+    if opt_warnings:
+        if len(opt_warnings) == 1:
+            st.warning(opt_warnings[0])
+        else:
+            st.warning("\n".join(f"- {msg}" for msg in opt_warnings))
+
     # KPI Row
     ci_lo, ci_hi = result["projected_lift_ci95"]
     m1, m2, m3, m4 = st.columns(4)
